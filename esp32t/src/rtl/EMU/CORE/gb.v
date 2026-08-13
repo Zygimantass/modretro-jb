@@ -36,6 +36,11 @@ module gb (
     output gbc_mode,
     output [63:0] gpd,
 
+    output       usb_bridge_enable,
+    input  [7:0] usb_bridge_rx_data,
+    input        usb_bridge_rx_valid,
+    output       usb_bridge_rx_ready,
+
     // cartridge interface
     // can adress up to 1MB ROM
     output [14:0] ext_bus_addr,
@@ -275,6 +280,11 @@ reg[7:0] FF73;
 reg[7:0] FF74;
 reg[2:0] FF75;
 
+assign usb_bridge_enable = FF74 == 8'hc3;
+wire [7:0] ff72_read = usb_bridge_enable ? usb_bridge_rx_data : FF72;
+wire [7:0] ff73_read = usb_bridge_enable ?
+    {6'b110000, 1'b0, usb_bridge_rx_valid} : FF73;
+
 
 reg [1:0] ir_reg76;
 reg ir_reg0;
@@ -332,8 +342,8 @@ wire [7:0] cpu_di =
         (sel_vram&&vram_cpu_allow)?(isGBC&&vram_bank)?vram1_do:vram_do:       // vram (GBC bank 0+1)
         sel_zpram?zpram_do:     // zero page ram
         sel_ie?ie_r:  // interrupt enable register
-        sel_FF72?FF72: // unused register, all bits read/write
-        sel_FF73?FF73: // unused register, all bits read/write
+        sel_FF72?ff72_read: // unused register, or USB RX data when opted in
+        sel_FF73?ff73_read: // unused register, or USB RX status when opted in
         sel_FF74?FF74: // unused register, all bits read/write, only in CGB mode
         sel_FF75?{1'b1,FF75, 4'b1111}: // unused register, bits 4-6 read/write
         sel_FF50?{6'b0, fast_boot_en, boot_gba_en}: // MiSTer special instruction register 
@@ -359,6 +369,7 @@ always  @ (posedge clk_sys) begin
 end
 
 reg old_cpu_wr_n;
+reg old_cpu_rd_n;
 
 assign SS_Top_BACK[54] = old_cpu_wr_n;
 
@@ -367,6 +378,14 @@ always @(posedge clk_sys) begin
     else if (ce_cpu) old_cpu_wr_n <= cpu_wr_n;
 end
 assign cpu_wr_n_edge = ~(old_cpu_wr_n & ~cpu_wr_n);
+
+always @(posedge clk_sys) begin
+    if(reset_ss) old_cpu_rd_n <= 1'b1;
+    else if (ce_cpu) old_cpu_rd_n <= cpu_rd_n;
+end
+wire cpu_rd_n_edge = ~(old_cpu_rd_n & ~cpu_rd_n);
+assign usb_bridge_rx_ready =
+    usb_bridge_enable && ce_cpu && sel_FF72 && !cpu_rd_n_edge;
 
 
 wire genie_ovr;

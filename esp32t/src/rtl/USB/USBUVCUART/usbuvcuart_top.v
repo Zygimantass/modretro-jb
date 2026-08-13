@@ -14,12 +14,18 @@ module usbuvcuart_top(
     output              pClk,
     output              usblocked,
     input               hClk,
+    input               gbClk,
     input               hLineValid,
     input               hEnable,
     input               hFrameValid,
     input   [17:0]      hData,
 
     input   [7:0]       playerNum,
+
+    input               usbBridgeEnable,
+    output  [7:0]       usbBridgeRxData,
+    output              usbBridgeRxValid,
+    input               usbBridgeRxReady,
 
     output              UART_TXD   ,
     input               UART_RXD   ,
@@ -963,9 +969,13 @@ module usbuvcuart_top(
     wire uart_cts = 1'b0;
     wire        ep3_rx_dval;
     wire [7:0]  ep3_rx_data;
+    wire        ep3_rx_ready;
+    wire        usb_bridge_active;
+    wire [7:0]  uart_bridge_data;
+    wire        uart_bridge_valid;
 
-    assign uart_tx_data     = {8'd0,ep3_rx_data};
-    assign uart_tx_data_val = ep3_rx_dval;
+    assign uart_tx_data = {8'd0, uart_bridge_data};
+    assign uart_tx_data_val = uart_bridge_valid;
     UART  #(
         .CLK_FREQ     (30'd60000000)  // set system clock frequency in Hz
     )u_UART
@@ -1012,13 +1022,30 @@ module usbuvcuart_top(
         ,.i_ep3_tx_dval (uart_rx_data_val )
         ,.i_ep3_tx_data (uart_rx_data[7:0])
         ,.i_ep3_rx_clk  (pClk             )
-        ,.i_ep3_rx_rdy  (!uart_tx_busy    )
+        ,.i_ep3_rx_rdy  (ep3_rx_ready     )
         ,.o_ep3_rx_dval (ep3_rx_dval      )
         ,.o_ep3_rx_data (ep3_rx_data      )
     );
 
-    assign    E_UART_DTR = s_ctl_sig[0];
-    assign    E_UART_RTS = s_ctl_sig[1];
+    usb_cdc_rx_bridge usb_cdc_rx_bridge(
+        .reset(usb_busreset | RESET_IN),
+        .usb_clk(pClk),
+        .gb_clk(gbClk),
+        .bridge_enable(usbBridgeEnable),
+        .bridge_active_usb(usb_bridge_active),
+        .cdc_rx_data(ep3_rx_data),
+        .cdc_rx_valid(ep3_rx_dval),
+        .cdc_rx_ready(ep3_rx_ready),
+        .uart_rx_data(uart_bridge_data),
+        .uart_rx_valid(uart_bridge_valid),
+        .uart_tx_busy(uart_tx_busy),
+        .gb_rx_data(usbBridgeRxData),
+        .gb_rx_valid(usbBridgeRxValid),
+        .gb_rx_ready(usbBridgeRxReady)
+    );
+
+    assign E_UART_DTR = usb_bridge_active ? 1'b0 : s_ctl_sig[0];
+    assign E_UART_RTS = usb_bridge_active ? 1'b0 : s_ctl_sig[1];
 
 endmodule
 

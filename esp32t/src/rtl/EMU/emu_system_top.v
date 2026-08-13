@@ -14,6 +14,11 @@ module emu_system_top
     input               paletteOff,
     output              gbc_mode,
     output [63:0]       gpd,
+
+    output              usb_bridge_enable,
+    input  [7:0]        usb_bridge_rx_data,
+    input               usb_bridge_rx_valid,
+    output              usb_bridge_rx_ready,
     
     input               BTN_NODIAGONAL,
     input               BTN_A,
@@ -304,6 +309,11 @@ module emu_system_top
         .gbc_mode(gbc_mode),
         .gpd(gpd),
 
+        .usb_bridge_enable(usb_bridge_enable),
+        .usb_bridge_rx_data(usb_bridge_rx_data),
+        .usb_bridge_rx_valid(usb_bridge_rx_valid),
+        .usb_bridge_rx_ready(usb_bridge_rx_ready),
+
         // cartridge interface
         // can adress up to 1MB ROM
         .ext_bus_addr(a[14:0]),
@@ -404,17 +414,9 @@ module emu_system_top
         .rewind_active(1'd0)
     );
     
-    audio_filter u_audio_filter
-    (
-       .reset    (~reset_n),
-       .clk      (hclk),
-
-       .core_l   (snd_l),
-       .core_r   (snd_r),
-
-       .filter_l (left),
-       .filter_r (right)
-    );
+    // Bypass IIR filter - simple volume scaling to prevent overflow/reboots.
+    assign left = {snd_l[15], snd_l[15], snd_l[15:2]};
+    assign right = {snd_r[15], snd_r[15], snd_r[15:2]};
     
 // synthesis translate_off
    wire DDRAM_CLK            ;

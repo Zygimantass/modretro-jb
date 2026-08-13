@@ -440,6 +440,11 @@ module top #(parameter ISSIMU=0)
     wire gbc_mode;
     wire [63:0] gpd;
 
+    wire usb_bridge_enable;
+    wire [7:0] usb_bridge_rx_data;
+    wire usb_bridge_rx_valid;
+    wire usb_bridge_rx_ready;
+
     emu_system_top u_emu_system_top(
         .hclk(hClk),
         .pclk(pClk),
@@ -453,6 +458,11 @@ module top #(parameter ISSIMU=0)
         .paletteOBJ1In(paletteOBJ1In),
         .gbc_mode(gbc_mode),
         .gpd(gpd),
+
+        .usb_bridge_enable(usb_bridge_enable),
+        .usb_bridge_rx_data(usb_bridge_rx_data),
+        .usb_bridge_rx_valid(usb_bridge_rx_valid),
+        .usb_bridge_rx_ready(usb_bridge_rx_ready),
 
         .BTN_NODIAGONAL(system_control[11]),
         .BTN_A(BTN_A_filtered | MCU_buttons[3]),
@@ -621,6 +631,12 @@ module top #(parameter ISSIMU=0)
         .pClk(PHY_CLKOUT),
         .usblocked(usblocked),
         .hClk(gClk),
+        .gbClk(hClk),
+
+        .usbBridgeEnable(usb_bridge_enable),
+        .usbBridgeRxData(usb_bridge_rx_data),
+        .usbBridgeRxValid(usb_bridge_rx_valid),
+        .usbBridgeRxReady(usb_bridge_rx_ready),
 
         .UART_TXD(UART_RXD), // output
         .UART_RXD(UART_TXD), // input

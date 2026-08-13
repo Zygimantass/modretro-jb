@@ -15,7 +15,9 @@ git submodule update --init --recursive
 
 ### Gowin Development Environment
 
-**The Gowin FPGA Designer v1.9.9.03 must be used.** Using Gowin IDE v1.9.10.X or newer is currently not supported by this build.
+This branch is built and tested with the full/Standard Gowin FPGA Designer
+V1.9.12.02. See [GOWIN_ISOLATED_BUILD.md](GOWIN_ISOLATED_BUILD.md) for the
+prepared Linux build environment and exact package checksum.
 
 You will also need to apply for a local license with Gowin through their website:
 https://www.gowinsemi.com/en/support/license
@@ -52,13 +54,17 @@ index 0:
         irlength 8
 ```
 
-**Flashing the Chromatic**
+**Loading a custom image into volatile SRAM**
 
 ```bash
-openFPGALoader --write-flash --cable gwu2x --reset <file>
+openFPGALoader --write-sram --cable gwu2x <file>
 ```
 
 Here, `<file>` refers to the generated bitstream file. This file can be found at `esp32t/impl/pnr/evt1_x2.fs`.
+
+Power-cycling restores the persistent factory image. Do not use
+`--write-flash` for an experimental image; follow the feature-specific safety
+and recovery notes in [USB_RX.md](USB_RX.md).
 
 ## Custom Modifications
 

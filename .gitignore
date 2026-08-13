@@ -7,3 +7,5 @@ __pycache__/
 *.pyc
 examples/usb-rx-demo/*.o
 examples/usb-rx-demo/*.sym
+esp32t/src/rtl/EMU/CORE/BootROMs/bin/
+esp32t/src/rtl/EMU/CORE/BootROMs/obj/

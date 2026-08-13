@@ -93,8 +93,7 @@ ENDC
     ld a, 1
     ldh [rVBK], a
     call ClearMemoryPage8000
-    call CheckFastBoot
-    call z, LoadTileset
+    call LoadTileset
 
     ld b, 3
 ; Load Tilemap
@@ -181,12 +180,8 @@ ENDC
     ld a, $91
     ldh [rLCDC], a
 
-    call CheckFastBoot
-    jr z, .doAnimation
-
-    ld a, $83
-    call PlaySound
-    ld b, 5
+    ; Hold the static splash long enough for the panel backlight to come on.
+    ld b, 60
     call WaitBFrames
     jr .fastBoot
 
@@ -552,12 +547,12 @@ KeyCombinationPalettes:
 TrademarkSymbol:
     db $3c,$42,$b9,$a5,$b9,$a5,$42,$3c
 
-;CGBLogo:
-;    incbin "CGB_logo.rle"
+ParadigmLogo:
+    incbin "paradigm_mark.rle"
 
 
 AnimationColors:
-    dw $7FFF ; White
+    dw $0000 ; Black
     dw $774F ; Cyan
     dw $22C7 ; Green
     dw $039F ; Yellow
@@ -604,7 +599,7 @@ WaitFrame:
 
 WaitBFrames:
     call GetInputPaletteIndex
-    ;call WaitFrame
+    call WaitFrame
     dec b
     jr nz, WaitBFrames
     ret
@@ -657,8 +652,8 @@ ReadCGBLogoHalfTile:
     ret
 
 LoadTileset:
-; Copy CGB Logo
-    ld de, 0
+; Copy the Paradigm mark
+    ld de, ParadigmLogo
     ld hl, $8080
 .cgbLogoLoop
     ld a, [de]
@@ -1008,11 +1003,11 @@ LoadBGPalettes:
 LoadPalettes:
     ld a, $80
     or e
-    ld [c], a
+    ldh [c], a
     inc c
 .loop
     ld a, [hli]
-    ld [c], a
+    ldh [c], a
     dec d
     jr nz, .loop
     ret
@@ -1205,7 +1200,7 @@ CheckAGBPalette:
     ret
 
 BootEnd:
-IF BootEnd > $900
+IF BootEnd > $800
     FAIL "BootROM overflowed: {BootEnd}"
 ENDC
 

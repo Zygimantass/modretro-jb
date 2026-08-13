@@ -18,7 +18,7 @@ set_option -rw_check_on_ram 1
 set_option -clock_route_order 1
 set_option -timing_driven 1
 set_option -cst_warn_to_error 1
-set_option -place_option 0
+set_option -place_option 1
 set_option -route_option 1
 set_option -ireg_in_iob 1
 set_option -oreg_in_iob 1

@@ -25,8 +25,8 @@ with their intended route.
 
 ## Build and SRAM-load
 
-The prepared clean source is the local branch `codex/vendor-usb-rx-v18.8`.
-It starts from ModRetro v18.8 and includes the Gowin 1.9.12 compatibility
+The `main` branch of this fork starts from ModRetro v18.8 and includes the
+Gowin 1.9.12 compatibility
 changes from [t-chamb's compatibility commit](https://github.com/t-chamb/chromatic_fpga/commit/4dbaf7743a63e8b078bec14a89016ec593eb1790).
 
 From that branch:
@@ -68,8 +68,9 @@ succeeded. End-to-end consumption at `FF72` still needs the demo ROM below on a
 compatible flash cartridge before persistent FPGA programming.
 
 The `.build` directory is intentionally ignored and is not present in a fresh
-checkout. Rebuild the image with the commands above unless an immutable release
-asset is published separately.
+checkout. The hardware-tested image and reports are published in the
+[`usb-rx-v0.1.0` release](https://github.com/Zygimantass/modretro-jb/releases/tag/usb-rx-v0.1.0),
+or the image can be reproduced with the commands above.
 
 One non-USB behavior differs from factory v18.8: the 1.9.12 compatibility
 patch bypasses the resource-heavy IIR audio filter and emits signed core audio

@@ -3,6 +3,21 @@ This repository houses the ModRetro Chromatic's FPGA design files.
 
 For more information about the ModRetro Chromatic, please see visit [ModRetro.com](https://modretro.com/).
 
+## This fork
+
+This fork adds two experimental features while preserving the factory Gowin USB
+PHY/controller and building from the v18.8 console design:
+
+- [USB_RX.md](USB_RX.md): receive host bytes through the existing USB CDC OUT
+  endpoint and expose them to a CGB game.
+- [BOOT_LOGO.md](BOOT_LOGO.md): display a static Paradigm mark during the
+  internal CGB boot-ROM stage before cartridge execution begins.
+
+The reproducible, isolated Gowin environment is documented in
+[GOWIN_ISOLATED_BUILD.md](GOWIN_ISOLATED_BUILD.md). Published bitstreams are
+SRAM test images: power-cycling restores the factory image. Do not write these
+experimental builds to persistent flash.
+
 ## Setup
 
 ### Repository
@@ -71,6 +86,11 @@ and recovery notes in [USB_RX.md](USB_RX.md).
 When modifying the RTL design, please also update the 14-bit FPGA version within [esp32t/src/rtl/BSP/system_monitor.sv] around line 384 (see `version`).
 
 This will ensure you can always using the [ModRetro Update Tool](https://modretro.com/pages/downloads#mrupdater) to restore your Chromatic to the latest official release.
+
+The USB-only and boot-logo candidates in this fork intentionally share the
+experimental `18.9` debug marker. Their exact Git commits and bitstream hashes,
+rather than a vendor-style version bump, identify the two closely related SRAM
+test images.
 
 ## Issues
 Please submit all issues and bug reports through our [Contact Form](https://modretro.com/pages/contact).

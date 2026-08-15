@@ -64,7 +64,8 @@ Here, `<file>` refers to the generated bitstream file. This file can be found at
 
 Power-cycling restores the persistent factory image. Do not use
 `--write-flash` for an experimental image; follow the feature-specific safety
-and recovery notes in [USB_RX.md](USB_RX.md).
+and recovery notes in [USB_RX.md](USB_RX.md). The volatile USB ROM-loading
+experiment is documented separately in [USB_ROM_LOADER.md](USB_ROM_LOADER.md).
 
 ## Custom Modifications
 

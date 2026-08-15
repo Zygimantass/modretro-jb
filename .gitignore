@@ -3,6 +3,7 @@ esp32t/impl/pnr/*
 esp32t/impl/temp/*
 esp32t/build/*
 .build/
+.venv-rom-loader/
 __pycache__/
 *.pyc
 examples/usb-rx-demo/*.o

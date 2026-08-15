@@ -30,6 +30,18 @@ module mem_system_top #(parameter ISSIMU=0)
     output              qMenuInit,
     output  [15:0]      hWrBurstQ,
     output  [15:0]      hWrBurstQ2,
+
+    // Virtual cartridge access to PSRAM port 0 after startup BIST.
+    input               vcart_request,
+    input               vcart_rnw,
+    input   [22:0]      vcart_addr,
+    input   [15:0]      vcart_din,
+    input   [10:0]      vcart_burst_length,
+    output              vcart_ready,
+    output              vcart_write_next,
+    output              vcart_done,
+    output              vcart_dout_valid,
+    output  [15:0]      vcart_dout,
     
     output              BIST_failed,
     output              BIST_finished
@@ -64,8 +76,21 @@ module mem_system_top #(parameter ISSIMU=0)
    
     wire BIST_req_read;
     wire BIST_req_write;
-    assign RAMIn_request[RAMPORT_BIST] = BIST_req_read | BIST_req_write;
-    assign RAMIn_RnW[RAMPORT_BIST]     = BIST_req_read;
+    wire [22:0] BIST_addr;
+    wire [15:0] BIST_din;
+    wire [10:0] BIST_burst_length;
+
+    // BIST owns port 0 until it completes.  The virtual cartridge then reuses
+    // that otherwise-idle port without increasing the mixed-language arbiter's
+    // port count or disturbing the framebuffer/QSPI clients.
+    assign RAMIn_request[RAMPORT_BIST] = BIST_finished ? vcart_request :
+                                         (BIST_req_read | BIST_req_write);
+    assign RAMIn_RnW[RAMPORT_BIST] = BIST_finished ? vcart_rnw : BIST_req_read;
+    assign RAMIn_addr[RAMPORT_BIST] = BIST_finished ? vcart_addr : BIST_addr;
+    assign RAMIn_din[RAMPORT_BIST] = BIST_finished ? vcart_din : BIST_din;
+    assign RAMIn_burst_length[RAMPORT_BIST] = BIST_finished ?
+                                                    vcart_burst_length :
+                                                    BIST_burst_length;
     
     assign RAMIn_RnW[RAMPORT_QSPI]          = 1'b0;
     assign RAMIn_burst_length[RAMPORT_QSPI] = 11'd1024;
@@ -83,6 +108,12 @@ module mem_system_top #(parameter ISSIMU=0)
 
     wire RAM_ready;
     wire [15:0] RAM_dout;    
+
+    assign vcart_ready = BIST_finished & RAM_ready;
+    assign vcart_write_next = BIST_finished & RAMOut_writeNext[RAMPORT_BIST];
+    assign vcart_done = BIST_finished & RAMOut_done[RAMPORT_BIST];
+    assign vcart_dout_valid = BIST_finished & RAMOut_dout_valid[RAMPORT_BIST];
+    assign vcart_dout = RAM_dout;
     
     MultiPortRamCtrl #(ISSIMU)
     iMultiPortRamCtrl
@@ -124,14 +155,14 @@ module mem_system_top #(parameter ISSIMU=0)
                                     
        .ram_req_read         (BIST_req_read),
        .ram_req_write        (BIST_req_write),
-       .ram_addr             (RAMIn_addr[RAMPORT_BIST]),    
-       .ram_din              (RAMIn_din[RAMPORT_BIST]),
-       .burst_length         (RAMIn_burst_length[RAMPORT_BIST]),
+       .ram_addr             (BIST_addr),
+       .ram_din              (BIST_din),
+       .burst_length         (BIST_burst_length),
        .ram_ready            (RAM_ready),
-       .ram_writeNext        (RAMOut_writeNext[RAMPORT_BIST]),
-       .ram_done             (RAMOut_done[RAMPORT_BIST]),
+       .ram_writeNext        (RAMOut_writeNext[RAMPORT_BIST] & ~BIST_finished),
+       .ram_done             (RAMOut_done[RAMPORT_BIST] & ~BIST_finished),
        .ram_dout             (RAM_dout),
-       .ram_dout_valid       (RAMOut_dout_valid[RAMPORT_BIST])
+       .ram_dout_valid       (RAMOut_dout_valid[RAMPORT_BIST] & ~BIST_finished)
     );  
 
     wire [15:0] qData;

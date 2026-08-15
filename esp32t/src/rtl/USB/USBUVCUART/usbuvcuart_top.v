@@ -27,6 +27,27 @@ module usbuvcuart_top(
     output              usbBridgeRxValid,
     input               usbBridgeRxReady,
 
+    output              usbRomSessionActive,
+    output              usbRomValid,
+    output              usbRomBeginValid,
+    output [31:0]       usbRomBeginSize,
+    output [31:0]       usbRomBeginCrc32,
+    input               usbRomBeginReady,
+    output              usbRomWriteValid,
+    output [31:0]       usbRomWriteAddr,
+    output [7:0]        usbRomWriteData,
+    input               usbRomWriteReady,
+    output              usbRomCommitValid,
+    input               usbRomCommitReady,
+    input  [7:0]        usbRomCommitStatus,
+    output              usbRomRunValid,
+    input               usbRomRunReady,
+    input  [7:0]        usbRomRunStatus,
+    output              usbRomRunPulse,
+    output              usbRomAbortPulse,
+    input               usbRomExternalReset,
+    output              usbRomReset,
+
     output              UART_TXD   ,
     input               UART_RXD   ,
     output              E_UART_DTR   , // when UART_RTS = 0, UART This Device Ready to receive.
@@ -133,6 +154,10 @@ module usbuvcuart_top(
     //      detected for 2 hClk
     localparam RESET_LEN = 32;
     assign RESET_IN = rst_cnt < RESET_LEN;
+    // A cartridge-detect event resets only the volatile ROM-loader session.
+    // It deliberately does not reset/re-enumerate the USB device or UART.
+    wire rom_loader_reset = usb_busreset | RESET_IN | usbRomExternalReset;
+    assign usbRomReset = rom_loader_reset;
     always@(posedge pClk, negedge RESET_N) begin
         if (!RESET_N) begin
             rst_cnt <= 8'd0;
@@ -970,9 +995,30 @@ module usbuvcuart_top(
     wire        ep3_rx_dval;
     wire [7:0]  ep3_rx_data;
     wire        ep3_rx_ready;
+    wire        rom_protocol_rx_ready;
+    wire        ep3_tx_ready;
+    wire        rom_ep3_quarantine;
     wire        usb_bridge_active;
+    wire        legacy_rx_ready;
+    wire [7:0]  legacy_rx_data;
+    wire        legacy_rx_valid;
+    wire [7:0]  rom_tx_data;
+    wire        rom_tx_valid;
+    wire        rom_release_pulse;
     wire [7:0]  uart_bridge_data;
     wire        uart_bridge_valid;
+
+    usb_rom_ep3_quarantine usb_rom_ep3_quarantine(
+        .clk(pClk),
+        .base_reset(usb_busreset | RESET_IN),
+        .external_reset(usbRomExternalReset),
+        .rx_valid(ep3_rx_dval),
+        .active(rom_ep3_quarantine)
+    );
+
+    // During quarantine, consume and discard EP3 OUT bytes while preventing
+    // both ROM-protocol/legacy RX delivery and stale ROM/UART IN traffic.
+    assign ep3_rx_ready = rom_ep3_quarantine | rom_protocol_rx_ready;
 
     assign uart_tx_data = {8'd0, uart_bridge_data};
     assign uart_tx_data_val = uart_bridge_valid;
@@ -1003,7 +1049,11 @@ module usbuvcuart_top(
     usb_fifo usb_fifo
     (
          .i_clk         (pClk   )//clock
-        ,.i_reset       (usb_busreset | RESET_IN)//reset
+        // A cartridge reset starts a new ROM-loader epoch.  Flush endpoint
+        // queues too, otherwise stale EP3 RX/TX bytes survive protocol reset
+        // and can be misrouted into the legacy serial bridge after reconnect.
+        // This resets FIFO state only; the USB device controller stays online.
+        ,.i_reset       (rom_loader_reset)//reset
         ,.i_usb_endpt   (endpt_sel    )
         ,.i_usb_rxact   (uart_rxact    )
         ,.i_usb_rxval   (uart_rxval    )
@@ -1019,23 +1069,62 @@ module usbuvcuart_top(
         //Endpoint 3
         ,.i_ep3_tx_clk  (pClk             )
         ,.i_ep3_tx_max  (12'd64           )
-        ,.i_ep3_tx_dval (uart_rx_data_val )
-        ,.i_ep3_tx_data (uart_rx_data[7:0])
+        ,.i_ep3_tx_dval (rom_ep3_quarantine ? 1'b0 :
+                         (usbRomSessionActive ? rom_tx_valid :
+                                                uart_rx_data_val))
+        ,.i_ep3_tx_data (usbRomSessionActive ? rom_tx_data : uart_rx_data[7:0])
+        ,.o_ep3_tx_rdy  (ep3_tx_ready      )
         ,.i_ep3_rx_clk  (pClk             )
         ,.i_ep3_rx_rdy  (ep3_rx_ready     )
         ,.o_ep3_rx_dval (ep3_rx_dval      )
         ,.o_ep3_rx_data (ep3_rx_data      )
     );
 
+    usb_rom_protocol #(
+        .MAX_ROM_SIZE(32'd32768)
+    ) usb_rom_protocol (
+        .clk(pClk),
+        .reset(rom_loader_reset),
+        .rx_data(ep3_rx_data),
+        .rx_valid(ep3_rx_dval & ~rom_ep3_quarantine),
+        .rx_ready(rom_protocol_rx_ready),
+        .legacy_data(legacy_rx_data),
+        .legacy_valid(legacy_rx_valid),
+        .legacy_ready(legacy_rx_ready),
+        .tx_data(rom_tx_data),
+        .tx_valid(rom_tx_valid),
+        .tx_ready(ep3_tx_ready & usbRomSessionActive &
+                  ~rom_ep3_quarantine),
+        .session_active(usbRomSessionActive),
+        .rom_valid(usbRomValid),
+        .begin_valid(usbRomBeginValid),
+        .begin_size(usbRomBeginSize),
+        .begin_crc32(usbRomBeginCrc32),
+        .begin_ready(usbRomBeginReady),
+        .write_valid(usbRomWriteValid),
+        .write_addr(usbRomWriteAddr),
+        .write_data(usbRomWriteData),
+        .write_ready(usbRomWriteReady),
+        .commit_valid(usbRomCommitValid),
+        .commit_ready(usbRomCommitReady),
+        .commit_status(usbRomCommitStatus),
+        .run_valid(usbRomRunValid),
+        .run_ready(usbRomRunReady),
+        .run_status(usbRomRunStatus),
+        .run_pulse(usbRomRunPulse),
+        .abort_pulse(usbRomAbortPulse),
+        .release_pulse(rom_release_pulse)
+    );
+
     usb_cdc_rx_bridge usb_cdc_rx_bridge(
-        .reset(usb_busreset | RESET_IN),
+        .reset(rom_loader_reset),
         .usb_clk(pClk),
         .gb_clk(gbClk),
         .bridge_enable(usbBridgeEnable),
         .bridge_active_usb(usb_bridge_active),
-        .cdc_rx_data(ep3_rx_data),
-        .cdc_rx_valid(ep3_rx_dval),
-        .cdc_rx_ready(ep3_rx_ready),
+        .cdc_rx_data(legacy_rx_data),
+        .cdc_rx_valid(legacy_rx_valid),
+        .cdc_rx_ready(legacy_rx_ready),
         .uart_rx_data(uart_bridge_data),
         .uart_rx_valid(uart_bridge_valid),
         .uart_tx_busy(uart_tx_busy),
@@ -1044,8 +1133,10 @@ module usbuvcuart_top(
         .gb_rx_ready(usbBridgeRxReady)
     );
 
-    assign E_UART_DTR = usb_bridge_active ? 1'b0 : s_ctl_sig[0];
-    assign E_UART_RTS = usb_bridge_active ? 1'b0 : s_ctl_sig[1];
+    assign E_UART_DTR = (usb_bridge_active | usbRomSessionActive) ?
+                        1'b0 : s_ctl_sig[0];
+    assign E_UART_RTS = (usb_bridge_active | usbRomSessionActive) ?
+                        1'b0 : s_ctl_sig[1];
 
 endmodule
 

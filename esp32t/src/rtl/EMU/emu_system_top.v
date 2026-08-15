@@ -19,6 +19,15 @@ module emu_system_top
     input  [7:0]        usb_bridge_rx_data,
     input               usb_bridge_rx_valid,
     output              usb_bridge_rx_ready,
+
+    input               vcart_enable,
+    input               vcart_core_hold,
+    input               vcart_core_reset,
+    input               vcart_stall,
+    input  [7:0]        vcart_data,
+    input               vcart_data_valid,
+    output [14:0]       vcart_addr,
+    output              vcart_read,
     
     input               BTN_NODIAGONAL,
     input               BTN_A,
@@ -166,6 +175,12 @@ module emu_system_top
     wire [2:0] TSTATEo;
     wire sleep_savestate;
 
+    wire ce_raw;
+    wire ce_2x_raw;
+    wire ce = ce_raw & ~vcart_core_hold & ~(vcart_stall & ~vcart_core_reset);
+    wire ce_2x = ce_2x_raw & ~vcart_core_hold &
+                 ~(vcart_stall & ~vcart_core_reset);
+
     speedcontrol u_speedcontrol
     (
         .clk_sys     (hclk),
@@ -173,14 +188,19 @@ module emu_system_top
         .speedup     (),
         .cart_act    (rd | wr),
         .DMA_on      (),
-        .ce          (ce),
-        .ce_2x       (ce_2x),
+        .ce          (ce_raw),
+        .ce_2x       (ce_2x_raw),
         .refresh     (),
         .ff_on       ()
     );
 
     wire sel_cram = a[15:13] == 3'b101;           // 8k cart ram at $a000
-    wire cart_oe = (rd & ~a[15]) | (sel_cram & rd);
+    wire physical_cart_oe = (rd & ~a[15]) | (sel_cram & rd);
+    wire gb_cart_oe = vcart_enable ?
+                      (rd & ~a[15] & vcart_data_valid) : physical_cart_oe;
+
+    assign vcart_addr = a[14:0];
+    assign vcart_read = vcart_enable & rd & ~a[15];
 
     assign CART_RST = 1'bZ;
 
@@ -203,7 +223,8 @@ module emu_system_top
         begin
             CART_RST_r1 <= CART_RST;
             CART_RST_r2 <= CART_RST_r1;
-            gbreset_ungated <= ~LCD_INIT_DONE ? 1'b1 : ~CART_RST_r2;
+            gbreset_ungated <= ~LCD_INIT_DONE ? 1'b1 :
+                               (vcart_enable ? 1'b0 : ~CART_RST_r2);
             if(~ce_2x_r1 & ce_2x & ce)
                 gbreset <= gbreset_ungated;
                 
@@ -215,13 +236,42 @@ module emu_system_top
     
     wire DMA_on;
     wire hdma_active;
+    wire [15:0] physical_CART_A;
+    wire physical_CART_CLK;
+    wire physical_CART_CS;
+    wire physical_CART_RD;
+    wire physical_CART_WR;
+    wire physical_CART_DATA_DIR_E;
+    wire physical_cart_quiesce = vcart_enable | vcart_core_hold;
+    wire [7:0] vcart_cart_data;
+
+    // BEGIN may hold the core while a physical cartridge is still selected.
+    // Force every external pin inactive and reset only the local bus sequencer
+    // so a frozen CPU write cannot be repeated throughout an upload.
+    assign CART_A = physical_cart_quiesce ? 16'd0 : physical_CART_A;
+    assign CART_CLK = physical_cart_quiesce ? 1'b0 : physical_CART_CLK;
+    assign CART_CS = physical_cart_quiesce ? 1'b1 : physical_CART_CS;
+    assign CART_RD = physical_cart_quiesce ? 1'b1 : physical_CART_RD;
+    assign CART_WR = physical_cart_quiesce ? 1'b1 : physical_CART_WR;
+    assign CART_DATA_DIR_E = physical_cart_quiesce ? 1'b1 :
+                                                     physical_CART_DATA_DIR_E;
+
+    virtual_cart_bus_data_hold u_virtual_cart_bus_data_hold(
+        .hclk(hclk),
+        .reset_n(reset_n),
+        .core_reset(vcart_core_reset),
+        .data_in(vcart_data),
+        .data_valid(vcart_data_valid),
+        .cart_data(vcart_cart_data)
+    );
+
     cart u_cart
     (
        .hclk            (hclk           ),
        .pclk            (pclk           ),
        .ce              (ce             ),
        .ce_2x           (ce_2x          ),
-       .gbreset         (gbreset        ),
+       .gbreset         (gbreset | vcart_core_reset),
        .cpu_speed       (cpu_speed      ),
        .cpu_halt        (cpu_halt       ),
        .cpu_stop        (cpu_stop       ),
@@ -233,14 +283,15 @@ module emu_system_top
        .TSTATEo         (TSTATEo        ),
        .DMA_on          (DMA_on         ),
        .hdma_active     (hdma_active    ),
+       .enable          (~physical_cart_quiesce),
                                         
-       .CART_A          (CART_A         ),
-       .CART_CLK        (CART_CLK       ),
-       .CART_CS         (CART_CS        ),
+       .CART_A          (physical_CART_A),
+       .CART_CLK        (physical_CART_CLK),
+       .CART_CS         (physical_CART_CS),
        .CART_D          (CART_D         ),
-       .CART_RD         (CART_RD        ),
-       .CART_WR         (CART_WR        ),
-       .CART_DATA_DIR_E (CART_DATA_DIR_E),
+       .CART_RD         (physical_CART_RD),
+       .CART_WR         (physical_CART_WR),
+       .CART_DATA_DIR_E (physical_CART_DATA_DIR_E),
        .CART_DIN_r1     (CART_DIN_r1    )
     );
 
@@ -292,7 +343,7 @@ module emu_system_top
     wire [15:0] snd_r;  
 
     gb u_gb(
-        .reset(gbreset),
+        .reset(gbreset | vcart_core_reset),
 
         .clk_sys(hclk),
         .ce(ce),
@@ -320,9 +371,9 @@ module emu_system_top
         .ext_bus_a15(a[15]),
         .cart_rd(rd),
         .cart_wr(wr),
-        .cart_do(CART_DIN_r1),
+        .cart_do(vcart_enable ? vcart_cart_data : CART_DIN_r1),
         .cart_di(CART_DOUT),
-        .cart_oe(cart_oe),
+        .cart_oe(gb_cart_oe),
         .TSTATEo(TSTATEo),
         .TSTATE1(TSTATE1),
         .TSTATE2(TSTATE2),

@@ -246,6 +246,9 @@ case "$command_name" in
     tar --no-xattrs --no-mac-metadata \
       --exclude=.git \
       --exclude=.build \
+      --exclude=.ruff_cache \
+      --exclude='**/__pycache__' \
+      --exclude=esp32t/src/Gameboy_MiSTer/releases \
       --exclude=esp32t/impl/gwsynthesis \
       --exclude=esp32t/impl/pnr \
       -C "$repo_root" -cf - . \

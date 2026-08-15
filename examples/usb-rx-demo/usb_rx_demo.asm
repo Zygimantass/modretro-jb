@@ -1,6 +1,9 @@
 DEF rLCDC EQU $ff40
 DEF rLY EQU $ff44
 DEF rBGP EQU $ff47
+DEF rVBK EQU $ff4f
+DEF rBGPI EQU $ff68
+DEF rBGPD EQU $ff69
 DEF rUsbData EQU $ff72
 DEF rUsbStatus EQU $ff73
 DEF rUsbControl EQU $ff74
@@ -22,6 +25,7 @@ Start:
 
     xor a
     ldh [rLCDC], a
+    ldh [rVBK], a
 
     ld hl, HexTiles
     ld de, $8000
@@ -37,16 +41,50 @@ Start:
 
     ld hl, $9800
     ld bc, 32 * 32
-    xor a
 .clearMap:
+    xor a
     ld [hli], a
     dec bc
     ld a, b
     or c
     jr nz, .clearMap
 
+    ; CGB background-map attributes live in VRAM bank 1.  The boot ROM may
+    ; leave them nonzero, which can select the wrong tile bank/palette or flip
+    ; otherwise blank cells.  Clear the matching attribute map too.
+    ld a, 1
+    ldh [rVBK], a
+    ld hl, $9800
+    ld bc, 32 * 32
+.clearAttributes:
+    xor a
+    ld [hli], a
+    dec bc
+    ld a, b
+    or c
+    jr nz, .clearAttributes
+    xor a
+    ldh [rVBK], a
+
     ld a, $e4
     ldh [rBGP], a
+
+    ; This cartridge is CGB-only, so FF47 is not the active background
+    ; palette.  Program CGB palette 0 explicitly: color 0 is white and color
+    ; 3 (both tile bitplanes set by HexTiles) is black.
+    ld a, $80
+    ldh [rBGPI], a
+    ld a, $ff
+    ldh [rBGPD], a
+    ld a, $7f
+    ldh [rBGPD], a
+    xor a
+    ld b, 6
+.clearCgbColors:
+    ldh [rBGPD], a
+    dec b
+    jr nz, .clearCgbColors
+
     ld a, $91
     ldh [rLCDC], a
 

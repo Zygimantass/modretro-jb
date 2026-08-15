@@ -106,6 +106,7 @@ module usb_fifo
     ,input      [11:0]  i_ep3_tx_max //
     ,input              i_ep3_tx_dval //
     ,input      [7:0]   i_ep3_tx_data //
+    ,output             o_ep3_tx_rdy  //
     `endif
     `ifdef EP3_OUT_EN
     ,input              i_ep3_rx_clk  //
@@ -694,6 +695,7 @@ end
         ,.i_ep_clk      (i_ep3_tx_clk  )//
         ,.i_ep_tx_dval  (i_ep3_tx_dval )//
         ,.i_ep_tx_data  (i_ep3_tx_data )//
+        ,.o_ep_tx_ready (o_ep3_tx_rdy  )//
     );
 `endif
 `ifdef EP3_OUT_EN
@@ -1265,7 +1267,8 @@ module usb_tx_buf #(
     output     [P_ASIZE:0]     o_usb_txlen   ,//
     input                      i_ep_clk      ,//
     input                      i_ep_tx_dval  ,//
-    input      [P_DSIZE-1:0]   i_ep_tx_data   //
+    input      [P_DSIZE-1:0]   i_ep_tx_data  ,//
+    output                     o_ep_tx_ready  //
 );
 //==============================================================
 //======cross fifo
@@ -1279,12 +1282,16 @@ module usb_tx_buf #(
     wire [P_ASIZE  :0] pkt_fifo_wr_num;
     reg  [P_ASIZE  :0] pkt_fifo_wr_num_d0;
     wire               pkt_fifo_empty;
+    wire               pkt_fifo_full;
     wire               c_fifo_wr;
     wire [P_DSIZE-1:0] c_fifo_wr_data;
     reg                c_fifo_rd;
     reg                c_fifo_rd_dval;
     wire [P_DSIZE-1:0] c_fifo_rd_data;
-    assign c_fifo_wr      = i_ep_tx_dval;
+    wire               c_fifo_almost_full;
+    wire               c_fifo_full;
+    assign o_ep_tx_ready  = ~c_fifo_almost_full & ~c_fifo_full;
+    assign c_fifo_wr      = i_ep_tx_dval & o_ep_tx_ready;
     assign c_fifo_wr_data = i_ep_tx_data;
     clk_cross_fifo #(
        .DSIZE (8  )
@@ -1297,8 +1304,8 @@ module usb_tx_buf #(
         ,.Reset      (i_reset       )
         ,.WrEn       (c_fifo_wr     )
         ,.Data       (c_fifo_wr_data)
-        ,.AlmostFull (              )
-        ,.Full       ()
+        ,.AlmostFull (c_fifo_almost_full)
+        ,.Full       (c_fifo_full   )
         ,.RdClock    (i_clk         )
         ,.RPReset    (i_reset       )
         ,.RdEn       (c_fifo_rd     )
@@ -1314,7 +1321,7 @@ module usb_tx_buf #(
             c_fifo_rd <= 1'b0;
         end
         else begin
-            if (c_fifo_empty) begin
+            if (c_fifo_empty || pkt_fifo_full) begin
                 c_fifo_rd <= 1'b0;
             end
             else begin
@@ -1365,7 +1372,7 @@ assign o_usb_txlen        = pkt_fifo_wr_num_d0;
         ,.read  (pkt_fifo_rd        )
         ,.oData (pkt_fifo_rd_data   )
         ,.wrnum (pkt_fifo_wr_num    )
-        ,.full  (                   )
+        ,.full  (pkt_fifo_full      )
         ,.empty (pkt_fifo_empty     )
     );
 endmodule

@@ -13,6 +13,7 @@ module cart
     input               cpu_stop,
     input               DMA_on,
     input               hdma_active,
+    input               enable,
     input               wr,
     input               rd,
     input   [15:0]      a,
@@ -32,19 +33,19 @@ module cart
 
     reg CART_DATA_DIR = 1'd0;
   
-    assign CART_DATA_DIR_E = ~CART_DATA_DIR;
+    assign CART_DATA_DIR_E = enable ? ~CART_DATA_DIR : 1'b1;
 
     reg phi;
-    assign CART_CLK = phi; 
+    assign CART_CLK = enable ? phi : 1'b0;
     
     reg [7:0]   CART_DOUT_r1;
-    assign CART_D = CART_DATA_DIR ? CART_DOUT_r1 : {8{1'bZ}};
+    assign CART_D = (enable && CART_DATA_DIR) ? CART_DOUT_r1 : {8{1'bZ}};
 
     wire [7:0]  CART_DIN; 
     assign CART_DIN = CART_D;
     always@(negedge pclk)
     begin
-        if (rd | DMA_on) CART_DIN_r1 <= CART_DIN;
+        if (enable && (rd | DMA_on)) CART_DIN_r1 <= CART_DIN;
     end
 
     reg [3:0] counter;
@@ -52,7 +53,9 @@ module cart
     wire auphigh = (counter == 1)&cpu_speed;
     wire aup = auplow | auphigh;
     always@(posedge pclk)
-        if(aup|cpu_stop|~cpu_halt|DMA_on)
+        if(!enable)
+            CART_A <= 16'd0;
+        else if(aup|cpu_stop|~cpu_halt|DMA_on)
             CART_A <= a;
     
     reg DMA_on_r1;
@@ -64,13 +67,18 @@ module cart
     reg [1:0] phiCnt;
     always@(posedge hclk)
     begin
-        if(gbreset)
+        if(gbreset || !enable)
         begin
             CART_RD <= 1'd1;
             CART_WR <= 1'd1;
             CART_CS <= 1'd1;
+            CART_DATA_DIR <= 1'd0;
+            CART_DOUT_r1 <= 8'd0;
             counter <= 'd9;
             phi     <= 'd0;
+            phiCnt  <= 2'd0;
+            p1      <= 1'd0;
+            p2      <= 1'd0;
         end
         else
         begin

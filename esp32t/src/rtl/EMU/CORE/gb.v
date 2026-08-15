@@ -384,8 +384,25 @@ always @(posedge clk_sys) begin
     else if (ce_cpu) old_cpu_rd_n <= cpu_rd_n;
 end
 wire cpu_rd_n_edge = ~(old_cpu_rd_n & ~cpu_rd_n);
-assign usb_bridge_rx_ready =
-    usb_bridge_enable && ce_cpu && sel_FF72 && !cpu_rd_n_edge;
+
+// FF72 is backed by a ready/valid FIFO.  Keep its current byte stable for the
+// complete CPU read cycle and consume it only after RD_n is released.  Popping
+// on the falling edge advances the bridge before the T80 samples DI, which
+// skips the first byte of every burst and repeats the final byte.
+reg usb_bridge_ff72_read_pending;
+always @(posedge clk_sys) begin
+    if (reset_ss || !usb_bridge_enable) begin
+        usb_bridge_ff72_read_pending <= 1'b0;
+    end else if (ce_cpu) begin
+        if (sel_FF72 && !cpu_rd_n_edge)
+            usb_bridge_ff72_read_pending <= 1'b1;
+        else if (usb_bridge_ff72_read_pending && cpu_rd_n)
+            usb_bridge_ff72_read_pending <= 1'b0;
+    end
+end
+
+assign usb_bridge_rx_ready = usb_bridge_enable && ce_cpu &&
+    usb_bridge_ff72_read_pending && cpu_rd_n;
 
 
 wire genie_ovr;

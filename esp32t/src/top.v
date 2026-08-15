@@ -118,6 +118,88 @@ module top #(parameter ISSIMU=0)
 
     wire    BIST_failed;
     wire    BIST_finished;
+    wire    PHY_CLKOUT;
+    wire    usblocked;
+
+    // Dynamic MBC0 virtual cartridge.  Uploads use the existing USB CDC
+    // endpoint, stage into PSRAM, and only become visible after validation and
+    // an explicit RUN command.
+    wire        usb_rom_reset;
+    wire        usb_rom_session_active;
+    wire        usb_rom_valid;
+    wire        usb_rom_begin_valid;
+    wire [31:0] usb_rom_begin_size;
+    wire [31:0] usb_rom_begin_crc32;
+    wire        usb_rom_begin_ready;
+    wire        usb_rom_write_valid;
+    wire [31:0] usb_rom_write_addr;
+    wire [7:0]  usb_rom_write_data;
+    wire        usb_rom_write_ready;
+    wire        usb_rom_commit_valid;
+    wire        usb_rom_commit_ready;
+    wire [7:0]  usb_rom_commit_status;
+    wire        usb_rom_run_valid;
+    wire        usb_rom_run_ready;
+    wire [7:0]  usb_rom_run_status = 8'h00;
+    wire        usb_rom_run_pulse;
+    wire        usb_rom_abort_pulse;
+
+    wire        vcart_ps_request;
+    wire        vcart_ps_rnw;
+    wire [22:0] vcart_ps_addr;
+    wire [15:0] vcart_ps_din;
+    wire [10:0] vcart_ps_burst_length;
+    wire        vcart_ps_ready;
+    wire        vcart_ps_write_next;
+    wire        vcart_ps_done;
+    wire        vcart_ps_dout_valid;
+    wire [15:0] vcart_ps_dout;
+
+    wire        upload_ps_request;
+    wire        upload_ps_rnw;
+    wire [22:0] upload_ps_addr;
+    wire [15:0] upload_ps_din;
+    wire [10:0] upload_ps_burst_length;
+    wire        upload_busy_x;
+    wire [22:0] vcart_active_base_x;
+
+    wire        cache_ps_request;
+    wire        cache_ps_rnw;
+    wire [22:0] cache_ps_addr;
+    wire [15:0] cache_ps_din;
+    wire [10:0] cache_ps_burst_length;
+    wire [14:0] vcart_addr_h;
+    wire        vcart_read_h;
+    wire [7:0]  vcart_data_h;
+    wire        vcart_data_valid_h;
+    wire        vcart_stall_h;
+    wire        vcart_cache_idle_h;
+    wire        vcart_core_hold_h;
+    wire        vcart_core_reset_h;
+    wire        vcart_enable_h;
+    wire        vcart_activate_h;
+    wire        vcart_upload_ready_usb;
+    wire        vcart_hreset;
+    wire        vcart_memreset_usb;
+    (* ASYNC_REG = "TRUE" *) reg [1:0] vcart_cache_idle_usb_sync;
+    (* ASYNC_REG = "TRUE" *) reg [1:0] upload_busy_h_sync;
+    wire vcart_effective_hold_h = vcart_core_hold_h | upload_busy_h_sync[1];
+
+    always @(posedge PHY_CLKOUT or posedge usb_rom_reset) begin
+        if (usb_rom_reset)
+            vcart_cache_idle_usb_sync <= 2'b00;
+        else
+            vcart_cache_idle_usb_sync <= {
+                vcart_cache_idle_usb_sync[0], vcart_cache_idle_h
+            };
+    end
+    assign vcart_ps_request = upload_busy_x ? upload_ps_request :
+                                                cache_ps_request;
+    assign vcart_ps_rnw = upload_busy_x ? upload_ps_rnw : cache_ps_rnw;
+    assign vcart_ps_addr = upload_busy_x ? upload_ps_addr : cache_ps_addr;
+    assign vcart_ps_din = upload_busy_x ? upload_ps_din : cache_ps_din;
+    assign vcart_ps_burst_length = upload_busy_x ? upload_ps_burst_length :
+                                                        cache_ps_burst_length;
 
     assign FPGA_LED_EN = 1'd1;
 
@@ -246,6 +328,32 @@ module top #(parameter ISSIMU=0)
         LCD_VSYNC_r1 <= LCD_VSYNC;
 
     reg memrst = 1'd0;
+
+    // memrst is created in xClk and CART_DET can make it only one xClk wide.
+    // Catch it asynchronously, then release independently on clean hClk and
+    // USB clock edges.  The USB copy resets the complete ROM-loader epoch
+    // (protocol plus bridge/run-control USB halves), not the USB device.
+    virtual_cart_reset_sync u_virtual_cart_hreset_sync(
+        .clk(hClk),
+        .async_reset(memrst),
+        .reset_out(vcart_hreset)
+    );
+
+    virtual_cart_reset_sync u_virtual_cart_usbreset_sync(
+        .clk(PHY_CLKOUT),
+        .async_reset(memrst),
+        .reset_out(vcart_memreset_usb)
+    );
+
+    // ABORT and USB disconnect may arrive during a non-preemptive two-byte
+    // PSRAM write.  The loader keeps busy asserted while draining that word;
+    // retain the whole-core hold until that ownership is safely released.
+    always @(posedge hClk or posedge memrst) begin
+        if (memrst)
+            upload_busy_h_sync <= 2'b00;
+        else
+            upload_busy_h_sync <= {upload_busy_h_sync[0], upload_busy_x};
+    end
 
     reg LCD_EN1;
     reg LCD_EN0;
@@ -403,7 +511,117 @@ module top #(parameter ISSIMU=0)
         .hHsync(gb_lcd_mode[1]),
         .hVsync(gb_lcd_vsync),
         .hWrBurstQ(hWrBurstQ),
-        .hWrBurstQ2(hWrBurstQ2)
+        .hWrBurstQ2(hWrBurstQ2),
+
+        .vcart_request(vcart_ps_request),
+        .vcart_rnw(vcart_ps_rnw),
+        .vcart_addr(vcart_ps_addr),
+        .vcart_din(vcart_ps_din),
+        .vcart_burst_length(vcart_ps_burst_length),
+        .vcart_ready(vcart_ps_ready),
+        .vcart_write_next(vcart_ps_write_next),
+        .vcart_done(vcart_ps_done),
+        .vcart_dout_valid(vcart_ps_dout_valid),
+        .vcart_dout(vcart_ps_dout)
+    );
+
+    virtual_cart_upload_bridge u_virtual_cart_upload_bridge(
+        .usb_clk(PHY_CLKOUT),
+        .usb_reset(usb_rom_reset),
+        // BEGIN is not acknowledged until the core is held and any older
+        // cache refill has completed, so PSRAM port 0 cannot change owners in
+        // the middle of an arbiter transaction.
+        .begin_gate_usb(vcart_upload_ready_usb &
+                        vcart_cache_idle_usb_sync[1]),
+        .begin_valid_usb(usb_rom_begin_valid),
+        .begin_size_usb(usb_rom_begin_size),
+        .begin_crc32_usb(usb_rom_begin_crc32),
+        .begin_ready_usb(usb_rom_begin_ready),
+        .write_valid_usb(usb_rom_write_valid),
+        .write_addr_usb(usb_rom_write_addr),
+        .write_data_usb(usb_rom_write_data),
+        .write_ready_usb(usb_rom_write_ready),
+        .commit_valid_usb(usb_rom_commit_valid),
+        .commit_ready_usb(usb_rom_commit_ready),
+        .commit_status_usb(usb_rom_commit_status),
+        .abort_pulse_usb(usb_rom_abort_pulse),
+        .run_pulse_usb(usb_rom_run_pulse),
+        .xclk(xClk),
+        .xreset(memrst),
+        .ps_available(vcart_ps_ready),
+        .active_base_x(vcart_active_base_x),
+        .upload_busy_x(upload_busy_x),
+        .ps_req(upload_ps_request),
+        .ps_rnw(upload_ps_rnw),
+        .ps_addr(upload_ps_addr),
+        .ps_din(upload_ps_din),
+        .ps_burst_len(upload_ps_burst_length),
+        .ps_write_next(vcart_ps_write_next & upload_busy_x),
+        .ps_done(vcart_ps_done & upload_busy_x)
+    );
+
+    virtual_cart_mbc0_cache u_virtual_cart_mbc0_cache(
+        .hclk(hClk),
+        .hreset(vcart_hreset),
+        .enable(vcart_enable_h),
+        .core_hold(vcart_effective_hold_h | vcart_core_reset_h),
+        .invalidate(vcart_activate_h),
+        .cart_addr(vcart_addr_h),
+        .cart_rd(vcart_read_h),
+        .cart_data(vcart_data_h),
+        .cart_data_valid(vcart_data_valid_h),
+        .core_stall(vcart_stall_h),
+        .idle(vcart_cache_idle_h),
+        .xclk(xClk),
+        .xreset(memrst),
+        .rom_base(vcart_active_base_x),
+        .ps_req(cache_ps_request),
+        .ps_rnw(cache_ps_rnw),
+        .ps_addr(cache_ps_addr),
+        .ps_din(cache_ps_din),
+        .ps_burst_len(cache_ps_burst_length),
+        .ps_dout(vcart_ps_dout),
+        .ps_dout_valid(vcart_ps_dout_valid & ~upload_busy_x),
+        .ps_done(vcart_ps_done & ~upload_busy_x)
+    );
+
+    reg usb_rom_begin_seen;
+    reg usb_rom_begin_pulse;
+    always @(posedge PHY_CLKOUT or posedge usb_rom_reset) begin
+        if (usb_rom_reset) begin
+            usb_rom_begin_seen <= 1'b0;
+            usb_rom_begin_pulse <= 1'b0;
+        end else begin
+            usb_rom_begin_pulse <= 1'b0;
+            if (!usb_rom_begin_valid)
+                usb_rom_begin_seen <= 1'b0;
+            else if (!usb_rom_begin_seen) begin
+                usb_rom_begin_seen <= 1'b1;
+                usb_rom_begin_pulse <= 1'b1;
+            end
+        end
+    end
+
+    wire usb_rom_commit_ok_pulse = usb_rom_commit_valid &&
+                                    usb_rom_commit_ready &&
+                                    usb_rom_commit_status == 8'h00;
+
+    virtual_cart_run_control u_virtual_cart_run_control(
+        .usb_clk(PHY_CLKOUT),
+        .usb_reset(usb_rom_reset),
+        .upload_begin_usb(usb_rom_begin_pulse),
+        .upload_abort_usb(usb_rom_abort_pulse),
+        .upload_commit_ok_usb(usb_rom_commit_ok_pulse),
+        .run_pulse_usb(usb_rom_run_pulse),
+        .hold_usb(),
+        .upload_ready_usb(vcart_upload_ready_usb),
+        .run_ready_usb(usb_rom_run_ready),
+        .hclk(hClk),
+        .hreset(vcart_hreset),
+        .core_hold_hclk(vcart_core_hold_h),
+        .core_reset_hclk(vcart_core_reset_h),
+        .virtual_enable_hclk(vcart_enable_h),
+        .activate_pulse_hclk(vcart_activate_h)
     );
 
     wire IR_RX_FILTER;
@@ -464,6 +682,15 @@ module top #(parameter ISSIMU=0)
         .usb_bridge_rx_valid(usb_bridge_rx_valid),
         .usb_bridge_rx_ready(usb_bridge_rx_ready),
 
+        .vcart_enable(vcart_enable_h),
+        .vcart_core_hold(vcart_effective_hold_h),
+        .vcart_core_reset(vcart_core_reset_h),
+        .vcart_stall(vcart_stall_h),
+        .vcart_data(vcart_data_h),
+        .vcart_data_valid(vcart_data_valid_h),
+        .vcart_addr(vcart_addr_h),
+        .vcart_read(vcart_read_h),
+
         .BTN_NODIAGONAL(system_control[11]),
         .BTN_A(BTN_A_filtered | MCU_buttons[3]),
         .BTN_B(BTN_B_filtered | MCU_buttons[2]),
@@ -511,8 +738,6 @@ module top #(parameter ISSIMU=0)
 
     reg UART_TXD;
     wire UART_RXD;
-    wire PHY_CLKOUT;
-    wire usblocked;
     always@(posedge PHY_CLKOUT or negedge usblocked)
     begin
         if(~usblocked)
@@ -637,6 +862,27 @@ module top #(parameter ISSIMU=0)
         .usbBridgeRxData(usb_bridge_rx_data),
         .usbBridgeRxValid(usb_bridge_rx_valid),
         .usbBridgeRxReady(usb_bridge_rx_ready),
+
+        .usbRomSessionActive(usb_rom_session_active),
+        .usbRomValid(usb_rom_valid),
+        .usbRomBeginValid(usb_rom_begin_valid),
+        .usbRomBeginSize(usb_rom_begin_size),
+        .usbRomBeginCrc32(usb_rom_begin_crc32),
+        .usbRomBeginReady(usb_rom_begin_ready),
+        .usbRomWriteValid(usb_rom_write_valid),
+        .usbRomWriteAddr(usb_rom_write_addr),
+        .usbRomWriteData(usb_rom_write_data),
+        .usbRomWriteReady(usb_rom_write_ready),
+        .usbRomCommitValid(usb_rom_commit_valid),
+        .usbRomCommitReady(usb_rom_commit_ready),
+        .usbRomCommitStatus(usb_rom_commit_status),
+        .usbRomRunValid(usb_rom_run_valid),
+        .usbRomRunReady(usb_rom_run_ready),
+        .usbRomRunStatus(usb_rom_run_status),
+        .usbRomRunPulse(usb_rom_run_pulse),
+        .usbRomAbortPulse(usb_rom_abort_pulse),
+        .usbRomExternalReset(vcart_memreset_usb),
+        .usbRomReset(usb_rom_reset),
 
         .UART_TXD(UART_RXD), // output
         .UART_RXD(UART_TXD), // input
